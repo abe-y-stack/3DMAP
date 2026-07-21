@@ -1,0 +1,955 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>倉庫 3D動線管理</title>
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+
+:root {
+  --bg: #FFFFFF; --surface: #F6F6F4; --surface2: #EDEDEA; --border: rgba(0,0,0,0.09);
+  --t1: #111111; --t2: #6E6E73; --t3: #AEAEB2;
+  --ok: #4C7A5A; --bad: #A4453F;
+  --nav-h: 62px; --head-h: 96px; --radius: 14px;
+}
+html, body { height: 100%; overflow: hidden; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif;
+  background: var(--bg); color: var(--t1); -webkit-font-smoothing: antialiased;
+}
+button { font-family: inherit; border: none; background: none; cursor: pointer; color: inherit; }
+input, select, textarea { font-family: inherit; font-size: 16px; }
+
+/* ── Header ── */
+#header {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 50;
+  background: rgba(255,255,255,0.94); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border);
+}
+#head-row1 { height: 52px; display: flex; align-items: center; gap: 10px; padding: 0 14px; }
+#head-row1 .title { font-size: 16px; font-weight: 700; }
+#conn { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--t2); }
+#conn .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--t3); }
+#conn.on .dot { background: var(--ok); }
+#head-row1 .sp { flex: 1; }
+.icon-btn { width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: var(--surface); }
+.icon-btn svg { width: 16px; height: 16px; stroke: var(--t1); stroke-width: 2; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.icon-btn:active { background: var(--surface2); }
+
+#floor-row { display: flex; gap: 8px; padding: 0 14px 10px; overflow-x: auto; }
+.floor-pill { flex-shrink: 0; padding: 7px 16px; border-radius: 999px; background: var(--surface); font-size: 13px; font-weight: 600; color: var(--t2); white-space: nowrap; }
+.floor-pill.on { background: var(--t1); color: #fff; }
+.floor-pill.add { background: none; border: 1px dashed var(--t3); color: var(--t2); }
+
+/* ── Panels ── */
+.panel { position: fixed; top: var(--head-h); bottom: calc(var(--nav-h) + env(safe-area-inset-bottom)); left: 0; right: 0; display: none; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.panel.active { display: block; }
+#panel-3d, #panel-edit { overflow: hidden; }
+.p-inner { padding: 14px 14px 30px; max-width: 760px; margin: 0 auto; }
+
+/* ── 3D / edit canvas ── */
+#cv-wrap, #ed-wrap { position: absolute; inset: 0; }
+#cv, #ed-svg { width: 100%; height: 100%; display: block; touch-action: none; }
+#ed-svg { background: #fff; }
+
+#empty-msg {
+  position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+  flex-direction: column; gap: 10px; padding: 30px; text-align: center; color: var(--t2); font-size: 13px; line-height: 1.7;
+}
+#empty-msg.show { display: flex; }
+#empty-msg b { color: var(--t1); font-size: 15px; }
+
+#info-card {
+  position: absolute; left: 12px; right: 12px; bottom: 12px;
+  background: rgba(255,255,255,0.96); backdrop-filter: blur(10px); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 12px 14px; display: none; align-items: center; gap: 12px; box-shadow: 0 6px 24px rgba(0,0,0,0.08); z-index: 5;
+}
+#info-card.show { display: flex; }
+#info-card .swatch { width: 14px; height: 14px; border-radius: 4px; flex-shrink: 0; }
+#info-card .meta { flex: 1; min-width: 0; }
+#info-card .nm { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#info-card .cd { font-size: 11px; color: var(--t2); margin-top: 1px; }
+#info-card .edit { background: var(--t1); color: #fff; border-radius: 999px; padding: 8px 14px; font-size: 13px; font-weight: 600; flex-shrink: 0; }
+
+#save-pill { position: absolute; top: 10px; right: 10px; z-index: 6; background: var(--t1); color: #fff; border-radius: 999px; padding: 8px 16px; font-size: 12px; font-weight: 600; display: none; }
+
+/* ── 作図: モード切替 + ツールバー ── */
+#ed-mode-row { position: absolute; top: 10px; left: 10px; right: 10px; z-index: 6; display: flex; gap: 7px; }
+.mode-btn { flex: 1; background: rgba(255,255,255,0.92); backdrop-filter: blur(8px); border: 1px solid var(--border); border-radius: 11px; padding: 9px 4px; font-size: 12px; font-weight: 700; color: var(--t2); text-align:center; }
+.mode-btn.on { background: var(--t1); color: #fff; border-color: var(--t1); }
+#ed-toolbar { position: absolute; bottom: 12px; left: 10px; right: 10px; z-index: 6; display: flex; gap: 8px; flex-wrap: wrap; }
+#ed-toolbar button { background: rgba(255,255,255,0.95); backdrop-filter: blur(8px); border: 1px solid var(--border); border-radius: 999px; padding: 9px 15px; font-size: 12.5px; font-weight: 600; box-shadow: 0 2px 10px rgba(0,0,0,0.06); }
+#ed-toolbar button.primary { background: var(--t1); color: #fff; border-color: var(--t1); }
+#ed-toolbar button.danger { color: var(--bad); }
+#ed-hint { position: absolute; top: 58px; left: 50%; transform: translateX(-50%); background: rgba(17,17,17,0.85); color: #fff; font-size: 11px; padding: 6px 14px; border-radius: 999px; z-index: 6; white-space: nowrap; }
+
+/* ── list ── */
+.sec-label { font-size: 11px; font-weight: 700; color: var(--t2); letter-spacing: 0.08em; margin: 4px 4px 8px; }
+.card-list { background: var(--surface); border-radius: var(--radius); overflow: hidden; }
+.row { display: flex; align-items: center; gap: 11px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
+.row:last-child { border-bottom: none; }
+.row:active { background: var(--surface2); }
+.row .swatch { width: 12px; height: 12px; border-radius: 4px; flex-shrink: 0; }
+.row .swatch.line { border-radius: 2px; height: 4px; width: 20px; }
+.row .meta { flex: 1; min-width: 0; cursor: pointer; }
+.row .nm { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .cd { font-size: 11px; color: var(--t2); margin-top: 1px; }
+.row .act { font-size: 12px; color: var(--t2); padding: 6px 9px; flex-shrink: 0; }
+.row .act.danger { color: var(--bad); }
+
+.pill { display: inline-flex; align-items: center; justify-content: center; gap: 7px; background: var(--t1); color: #fff; border-radius: 999px; padding: 12px 20px; font-size: 14px; font-weight: 600; }
+.pill:active { opacity: 0.75; }
+.pill.ghost { background: var(--surface); color: var(--t1); }
+.pill.full { width: 100%; }
+.pill.danger { background: #fff; color: var(--bad); border: 1px solid var(--border); }
+
+/* ── Sheets ── */
+#sheet-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.35); z-index: 90; opacity: 0; pointer-events: none; transition: opacity 0.22s; }
+#sheet-bg.show { opacity: 1; pointer-events: auto; }
+.sheet {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 95; background: var(--bg); border-radius: 20px 20px 0 0;
+  max-height: 88%; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  transform: translateY(105%); transition: transform 0.28s cubic-bezier(0.32,0.72,0,1);
+  padding: 10px 18px calc(26px + env(safe-area-inset-bottom)); max-width: 640px; margin: 0 auto;
+}
+.sheet.show { transform: translateY(0); }
+.sheet .handle { width: 38px; height: 5px; border-radius: 3px; background: var(--surface2); margin: 4px auto 14px; }
+.sheet h2 { font-size: 17px; font-weight: 700; margin-bottom: 16px; }
+.f-group { margin-bottom: 14px; }
+.f-label { font-size: 11px; font-weight: 700; color: var(--t2); letter-spacing: 0.06em; margin-bottom: 6px; }
+.f-input { width: 100%; border: 1px solid var(--border); border-radius: 11px; padding: 11px 13px; font-size: 15px; background: var(--bg); outline: none; }
+.f-input:focus { border-color: var(--t1); }
+.f-hint { font-size: 11px; color: var(--t2); margin-top: 5px; line-height: 1.6; }
+.f-row { display: flex; gap: 10px; }
+.f-row > * { flex: 1; }
+.swatches { display: flex; gap: 9px; flex-wrap: wrap; }
+.swatches .sw { width: 30px; height: 30px; border-radius: 9px; border: 2px solid transparent; }
+.swatches .sw.sel { border-color: var(--t1); }
+
+/* ── nav ── */
+#nav { position: fixed; bottom: 0; left: 0; right: 0; z-index: 50; height: calc(var(--nav-h) + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom); background: rgba(255,255,255,0.94); backdrop-filter: blur(12px); border-top: 1px solid var(--border); display: flex; }
+.tab { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; color: var(--t3); }
+.tab svg { width: 20px; height: 20px; stroke: currentColor; stroke-width: 1.9; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.tab span { font-size: 9.5px; font-weight: 600; }
+.tab.on { color: var(--t1); }
+
+#toast { position: fixed; bottom: calc(var(--nav-h) + 22px); left: 50%; transform: translateX(-50%) translateY(8px); background: rgba(17,17,17,0.92); color: #fff; font-size: 13px; font-weight: 500; border-radius: 999px; padding: 10px 20px; z-index: 200; white-space: nowrap; opacity: 0; pointer-events: none; transition: all 0.25s; }
+#toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+@media (min-width: 920px) {
+  .sheet { left: auto; right: 24px; bottom: 24px; border-radius: 18px; max-width: 420px; }
+}
+</style>
+</head>
+<body>
+
+<header id="header">
+  <div id="head-row1">
+    <div class="title">倉庫 3D動線管理</div>
+    <div id="conn"><div class="dot"></div><span id="conn-tx">未接続</span></div>
+    <div class="sp"></div>
+    <button class="icon-btn" onclick="reloadData()"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg></button>
+    <button class="icon-btn" onclick="openSettings()"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.7 1.7 0 0 0 1 1.5h.1a1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.2a1.7 1.7 0 0 0-1.4 1Z"/></svg></button>
+  </div>
+  <div id="floor-row"></div>
+</header>
+
+<!-- 3D -->
+<div class="panel active" id="panel-3d">
+  <div id="cv-wrap">
+    <canvas id="cv"></canvas>
+    <div id="empty-msg"><b>まだ外形が作図されていません</b>「作図」タブでこの階の輪郭を描いてください</div>
+    <div id="save-pill">保存中…</div>
+    <div id="info-card">
+      <div class="swatch" id="ic-sw"></div>
+      <div class="meta"><div class="nm" id="ic-nm">—</div><div class="cd" id="ic-cd">—</div></div>
+      <button class="edit" onclick="editSelectedArea()">編集</button>
+    </div>
+  </div>
+</div>
+
+<!-- 作図 -->
+<div class="panel" id="panel-edit">
+  <div id="ed-wrap">
+    <svg id="ed-svg"></svg>
+    <div id="ed-mode-row">
+      <button class="mode-btn on" id="mb-outline" onclick="setEdMode('outline')">外形</button>
+      <button class="mode-btn" id="mb-area" onclick="setEdMode('area')">エリア</button>
+      <button class="mode-btn" id="mb-route" onclick="setEdMode('route')">動線</button>
+    </div>
+    <div id="ed-hint"></div>
+    <div id="ed-toolbar"></div>
+  </div>
+</div>
+
+<!-- エリア一覧 -->
+<div class="panel" id="panel-areas">
+  <div class="p-inner">
+    <div class="sec-label" id="areas-label">エリア</div>
+    <div class="card-list" id="areas-list"></div>
+  </div>
+</div>
+
+<!-- 動線一覧 -->
+<div class="panel" id="panel-paths">
+  <div class="p-inner">
+    <div class="sec-label" id="paths-label">動線</div>
+    <div class="card-list" id="paths-list"></div>
+  </div>
+</div>
+
+<nav id="nav">
+  <button class="tab on" data-tab="3d" onclick="switchTab('3d')"><svg viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/></svg><span>3D</span></button>
+  <button class="tab" data-tab="edit" onclick="switchTab('edit')"><svg viewBox="0 0 24 24"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/><path d="M2 2l7.586 7.586"/><circle cx="11" cy="11" r="2"/></svg><span>作図</span></button>
+  <button class="tab" data-tab="areas" onclick="switchTab('areas')"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg><span>エリア</span></button>
+  <button class="tab" data-tab="paths" onclick="switchTab('paths')"><svg viewBox="0 0 24 24"><path d="M4 19c4-2 4-6 8-6s4 4 8 6M4 5c4 2 4 6 8 6"/></svg><span>動線</span></button>
+</nav>
+
+<div id="sheet-bg" onclick="closeAllSheets()"></div>
+
+<!-- エリア編集 -->
+<div class="sheet" id="sheet-area">
+  <div class="handle"></div>
+  <h2 id="ar-title">エリアを追加</h2>
+  <div class="f-group"><div class="f-label">名称</div><input class="f-input" id="ar-name" placeholder="例：PBストック棚"></div>
+  <div class="f-group"><div class="f-label">カラー</div><div class="swatches" id="ar-swatches"></div></div>
+  <div class="f-row">
+    <div class="f-group"><div class="f-label">幅 (mm)</div><input class="f-input" id="ar-w" type="number" inputmode="numeric" value="800"></div>
+    <div class="f-group"><div class="f-label">奥行 (mm)</div><input class="f-input" id="ar-d" type="number" inputmode="numeric" value="800"></div>
+    <div class="f-group"><div class="f-label">高さ (mm)</div><input class="f-input" id="ar-h" type="number" inputmode="numeric" value="1500"></div>
+  </div>
+  <div class="f-group"><div class="f-label">メモ（任意）</div><input class="f-input" id="ar-note" placeholder="補足があれば"></div>
+  <div style="display:flex; flex-direction:column; gap:9px; margin-top:16px;">
+    <button class="pill full" onclick="saveAreaEdit()">保存</button>
+    <button class="pill danger full" id="ar-delete" onclick="deleteAreaAction()">このエリアを削除</button>
+  </div>
+</div>
+
+<!-- 動線編集 -->
+<div class="sheet" id="sheet-path">
+  <div class="handle"></div>
+  <h2>動線を保存</h2>
+  <div class="f-group"><div class="f-label">名称</div><input class="f-input" id="pt-name" placeholder="例：入荷→棚入れルート"></div>
+  <div class="f-group"><div class="f-label">カラー</div><div class="swatches" id="pt-swatches"></div></div>
+  <button class="pill full" onclick="savePathEdit()">保存</button>
+</div>
+
+<!-- 階 追加/編集 -->
+<div class="sheet" id="sheet-floor">
+  <div class="handle"></div>
+  <h2 id="fl-title">階を追加</h2>
+  <div class="f-group"><div class="f-label">階の名称</div><input class="f-input" id="fl-name" placeholder="例：2階倉庫"></div>
+  <div class="f-group"><div class="f-label">壁の高さ（表示用・mm）</div><input class="f-input" id="fl-h" type="number" inputmode="numeric" value="3000"></div>
+  <div style="display:flex; flex-direction:column; gap:9px; margin-top:16px;">
+    <button class="pill full" onclick="saveFloorEdit()">保存</button>
+    <button class="pill danger full" id="fl-delete" onclick="deleteFloorAction()">この階を削除</button>
+  </div>
+</div>
+
+<!-- 設定 -->
+<div class="sheet" id="sheet-settings">
+  <div class="handle"></div>
+  <h2>設定</h2>
+  <div class="f-group">
+    <div class="f-label">GAS ウェブアプリURL</div>
+    <input class="f-input" id="st-url" placeholder="https://script.google.com/macros/s/…/exec">
+    <div class="f-hint">未設定の場合はこの端末内のみで動作します（データ共有なし）</div>
+  </div>
+  <button class="pill full" onclick="saveSettings()">保存して再接続</button>
+</div>
+
+<div id="toast"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+'use strict';
+
+/* ═══════════════ 状態 ═══════════════ */
+const LS = { url: 'wh3d.gasUrl', cache: 'wh3d.cache', floor: 'wh3d.floor' };
+const PALETTE = ['#5B7DA3','#7FA07C','#B8966E','#8A7A9B','#C08A6E','#7D8F8F','#B09A5C','#6E7B8A','#A96F6F','#6FA3A0'];
+const ROUTE_PALETTE = ['#D9534F','#4C7A5A','#4472C4','#B0713C','#8A5CA8'];
+
+let state = { floors: [], areas: [], paths: [], config: {} };
+let gasUrl = localStorage.getItem(LS.url) || '';
+let curFloor = localStorage.getItem(LS.floor) || '';
+
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function escq(s) { return String(s).replace(/'/g, "\\'"); }
+function toast(msg, ms = 2200) {
+  const t = $('toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(t._tm); t._tm = setTimeout(() => t.classList.remove('show'), ms);
+}
+function floor() { return state.floors.find(f => f.floorId === curFloor) || state.floors[0]; }
+function floorAreas() { return state.areas.filter(a => a.floorId === curFloor); }
+function floorPaths() { return state.paths.filter(p => p.floorId === curFloor); }
+function outlineOf(f) { try { return JSON.parse(f.outline || '[]'); } catch (e) { return []; } }
+function pointsOf(p) { try { return JSON.parse(p.points || '[]'); } catch (e) { return []; } }
+
+/* ═══════════════ API ═══════════════ */
+async function api(action, payload = {}) {
+  if (!gasUrl) return localApi(action, payload);
+  if (action === 'getAll') { const r = await fetch(gasUrl + '?action=getAll'); return r.json(); }
+  const r = await fetch(gasUrl, { method: 'POST', body: JSON.stringify(Object.assign({ action }, payload)) });
+  return r.json();
+}
+function localApi(action, p) {
+  const now = new Date().toISOString();
+  switch (action) {
+    case 'getAll':
+      if (!state.floors.length) {
+        state.floors = [
+          { floorId: '1F', name: '1階倉庫', outline: '[]', outlineClosed: false, roomH: 3000, sortOrder: 1, updated: now },
+          { floorId: '3F', name: '3階倉庫', outline: '[]', outlineClosed: false, roomH: 3000, sortOrder: 2, updated: now },
+        ];
+      }
+      return Promise.resolve(Object.assign({ ok: true }, state));
+    case 'saveFloor': {
+      const i = state.floors.findIndex(f => f.floorId === p.floor.floorId);
+      if (i >= 0) state.floors[i] = Object.assign(state.floors[i], p.floor); else state.floors.push(p.floor);
+      break;
+    }
+    case 'addFloor': {
+      const floorId = 'F' + Date.now().toString(36).toUpperCase();
+      const maxOrder = state.floors.reduce((m, f) => Math.max(m, Number(f.sortOrder) || 0), 0);
+      state.floors.push({ floorId, name: p.name || '新しい階', outline: '[]', outlineClosed: false, roomH: 3000, sortOrder: maxOrder + 1, updated: now });
+      cacheSave();
+      return Promise.resolve({ ok: true, floors: state.floors, floorId });
+    }
+    case 'deleteFloor':
+      state.floors = state.floors.filter(f => f.floorId !== p.floorId);
+      state.areas = state.areas.filter(a => a.floorId !== p.floorId);
+      state.paths = state.paths.filter(x => x.floorId !== p.floorId);
+      break;
+    case 'saveArea': {
+      const i = state.areas.findIndex(a => a.id === p.area.id);
+      if (i >= 0) state.areas[i] = Object.assign(state.areas[i], p.area); else state.areas.push(p.area);
+      break;
+    }
+    case 'saveAreas':
+      p.areas.forEach(a => {
+        const i = state.areas.findIndex(x => x.id === a.id);
+        if (i >= 0) Object.assign(state.areas[i], a); else state.areas.push(a);
+      });
+      break;
+    case 'deleteArea': state.areas = state.areas.filter(a => a.id !== p.id); break;
+    case 'savePath': {
+      const i = state.paths.findIndex(x => x.id === p.path.id);
+      if (i >= 0) state.paths[i] = Object.assign(state.paths[i], p.path); else state.paths.push(p.path);
+      break;
+    }
+    case 'deletePath': state.paths = state.paths.filter(x => x.id !== p.id); break;
+    case 'saveConfig': state.config = Object.assign(state.config, p.config); break;
+  }
+  cacheSave();
+  return Promise.resolve({ ok: true });
+}
+function cacheSave() { localStorage.setItem(LS.cache, JSON.stringify(state)); }
+function cacheLoad() { try { const c = JSON.parse(localStorage.getItem(LS.cache)); if (c && c.floors) state = Object.assign(state, c); } catch (e) {} }
+
+async function reloadData() {
+  if (!gasUrl) { toast('未接続（端末内モード）'); afterLoad(); return; }
+  setConn(false, '同期中…');
+  try {
+    const r = await api('getAll');
+    if (!r.ok) throw new Error(r.error);
+    state.floors = (r.floors || []).sort((a, b) => (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0));
+    state.areas = (r.areas || []).map(a => ({ ...a, x:+a.x, y:+a.y, z:+a.z, w:+a.w, h:+a.h, d:+a.d }));
+    state.paths = r.paths || [];
+    state.config = r.config || {};
+    cacheSave();
+    setConn(true, '接続済み');
+    afterLoad();
+    toast('データを読み込みました');
+  } catch (e) {
+    setConn(false, '接続エラー');
+    toast('読み込みに失敗しました');
+    console.error(e);
+  }
+}
+function setConn(on, tx) { $('conn').classList.toggle('on', on); $('conn-tx').textContent = tx; }
+function afterLoad() {
+  if (!state.floors.find(f => f.floorId === curFloor)) curFloor = state.floors[0]?.floorId || '';
+  renderFloorRow();
+  renderAll();
+}
+
+/* ═══════════════ タブ・階・シート ═══════════════ */
+function switchTab(id) {
+  document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.dataset.tab === id));
+  $('panel-' + id).classList.add('active');
+  if (id === '3d') setTimeout(resize3d, 60);
+  if (id === 'edit') setTimeout(renderEditor, 60);
+}
+function renderFloorRow() {
+  const row = $('floor-row');
+  row.innerHTML = state.floors.map(f =>
+    `<button class="floor-pill ${f.floorId === curFloor ? 'on' : ''}" onclick="selectFloor('${escq(f.floorId)}')">${esc(f.name)}</button>`
+  ).join('') + `<button class="floor-pill add" onclick="openFloorEdit(null)">＋ 階を追加</button>`;
+}
+function selectFloor(id) {
+  curFloor = id;
+  localStorage.setItem(LS.floor, id);
+  renderFloorRow();
+  renderAll();
+}
+function openSheet(id) { $('sheet-bg').classList.add('show'); $(id).classList.add('show'); }
+function closeAllSheets() { $('sheet-bg').classList.remove('show'); document.querySelectorAll('.sheet').forEach(s => s.classList.remove('show')); }
+
+function renderAll() {
+  renderAreasList();
+  renderPathsList();
+  build3d();
+  if ($('panel-edit').classList.contains('active')) renderEditor();
+}
+
+/* ═══════════════ 3D ═══════════════ */
+let scene, camera3, renderer, controls, raycaster, areaMeshes = [], sceneGroup = null;
+let selectedAreaId = null;
+
+function mm2m(v) { return v / 1000; }
+
+function init3d() {
+  const cv = $('cv');
+  renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color(0xffffff);
+  camera3 = new THREE.PerspectiveCamera(50, 1, 0.05, 200);
+  controls = new THREE.OrbitControls(camera3, cv);
+  controls.enableDamping = true; controls.dampingFactor = 0.08;
+  controls.maxPolarAngle = Math.PI / 2 - 0.02;
+  scene.add(new THREE.AmbientLight(0xffffff, 0.85));
+  const dl = new THREE.DirectionalLight(0xffffff, 0.4);
+  dl.position.set(4, 8, 5); scene.add(dl);
+  raycaster = new THREE.Raycaster();
+  cv.addEventListener('pointerdown', on3dTap);
+  window.addEventListener('resize', resize3d);
+  resize3d();
+  animate();
+}
+function resize3d() {
+  if (!renderer) return;
+  const w = $('cv-wrap').offsetWidth, h = $('cv-wrap').offsetHeight;
+  if (!w || !h) return;
+  renderer.setSize(w, h, false);
+  camera3.aspect = w / h; camera3.updateProjectionMatrix();
+}
+function animate() { requestAnimationFrame(animate); controls.update(); renderer.render(scene, camera3); }
+
+function floorBounds(pts) {
+  if (!pts.length) return { minX: 0, minZ: 0, maxX: 6000, maxZ: 6000, cx: 3000, cz: 3000 };
+  const xs = pts.map(p => p.x), zs = pts.map(p => p.z);
+  const minX = Math.min(...xs), maxX = Math.max(...xs), minZ = Math.min(...zs), maxZ = Math.max(...zs);
+  return { minX, minZ, maxX, maxZ, cx: (minX + maxX) / 2, cz: (minZ + maxZ) / 2 };
+}
+
+function build3d() {
+  if (sceneGroup) { scene.remove(sceneGroup); }
+  sceneGroup = new THREE.Group();
+  areaMeshes = [];
+  const f = floor();
+  const emptyMsg = $('empty-msg');
+  if (!f) { emptyMsg.classList.add('show'); return; }
+  const outline = outlineOf(f);
+  const closed = f.outlineClosed === true || f.outlineClosed === 'TRUE';
+  if (!closed || outline.length < 3) { emptyMsg.classList.add('show'); scene.add(sceneGroup); return; }
+  emptyMsg.classList.remove('show');
+
+  const b = floorBounds(outline);
+  const wallH = mm2m(Number(f.roomH) || 3000);
+
+  // 床
+  const shape = new THREE.Shape(outline.map(p => new THREE.Vector2(mm2m(p.x - b.cx), mm2m(p.z - b.cz))));
+  const floorMesh = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshBasicMaterial({ color: 0xfafaf8, side: THREE.DoubleSide }));
+  floorMesh.rotation.x = -Math.PI / 2;
+  sceneGroup.add(floorMesh);
+
+  // グリッド
+  const span = Math.max(b.maxX - b.minX, b.maxZ - b.minZ);
+  const grid = new THREE.GridHelper(mm2m(span) * 1.4, Math.max(4, Math.round(span / 500)), 0xe4e4e0, 0xefefec);
+  sceneGroup.add(grid);
+
+  // 壁の輪郭（床レベルと天井レベルの多角形＋縦の柱線）
+  const wallMat = new THREE.LineBasicMaterial({ color: 0xb9b9b4 });
+  const ptsFloor = outline.map(p => new THREE.Vector3(mm2m(p.x - b.cx), 0, mm2m(p.z - b.cz)));
+  const ptsTop = outline.map(p => new THREE.Vector3(mm2m(p.x - b.cx), wallH, mm2m(p.z - b.cz)));
+  [ptsFloor, ptsTop].forEach(pts => {
+    const loop = pts.concat([pts[0]]);
+    sceneGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(loop), wallMat));
+  });
+  ptsFloor.forEach((p, i) => {
+    sceneGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([p, ptsTop[i]]), wallMat));
+  });
+
+  // エリア（箱）
+  floorAreas().forEach(a => {
+    const col = new THREE.Color(a.color || '#999');
+    const geo = new THREE.BoxGeometry(mm2m(a.w), mm2m(a.h), mm2m(a.d));
+    const mat = new THREE.MeshLambertMaterial({ color: col, transparent: true, opacity: 0.62 });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(mm2m(a.x + a.w / 2 - b.cx), mm2m((Number(a.y) || 0) + a.h / 2), mm2m(a.z + a.d / 2 - b.cz));
+    mesh.userData.areaId = a.id;
+    const edge = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: col.clone().multiplyScalar(0.65) }));
+    mesh.add(edge);
+    sceneGroup.add(mesh);
+    areaMeshes.push(mesh);
+  });
+
+  // 動線
+  floorPaths().forEach(p => {
+    const pts = pointsOf(p);
+    if (pts.length < 2) return;
+    const y = 0.05;
+    const vecs = pts.map(pt => new THREE.Vector3(mm2m(pt.x - b.cx), y, mm2m(pt.z - b.cz)));
+    const curve = new THREE.CatmullRomCurve3(vecs, false, 'catmullrom', 0.15);
+    const tube = new THREE.Mesh(
+      new THREE.TubeGeometry(curve, Math.max(8, vecs.length * 6), 0.035, 6, false),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(p.color || '#D9534F') })
+    );
+    sceneGroup.add(tube);
+    // 矢印（終点）
+    const last = vecs[vecs.length - 1], prev = vecs[vecs.length - 2];
+    const dir = new THREE.Vector3().subVectors(last, prev).normalize();
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.22, 10), new THREE.MeshBasicMaterial({ color: new THREE.Color(p.color || '#D9534F') }));
+    cone.position.copy(last).addScaledVector(dir, 0.05);
+    cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    sceneGroup.add(cone);
+  });
+
+  scene.add(sceneGroup);
+  applyAreaSelection();
+
+  const R = Math.max(mm2m(b.maxX - b.minX), mm2m(b.maxZ - b.minZ), 3);
+  camera3.position.set(R * 0.8, R * 0.75, R * 0.9);
+  controls.target.set(0, wallH * 0.3, 0);
+  controls.update();
+}
+
+function applyAreaSelection() {
+  areaMeshes.forEach(m => { m.material.opacity = m.userData.areaId === selectedAreaId ? 0.92 : (selectedAreaId ? 0.35 : 0.62); });
+  const a = floorAreas().find(x => x.id === selectedAreaId);
+  const card = $('info-card');
+  if (a) {
+    $('ic-sw').style.background = a.color;
+    $('ic-nm').textContent = a.name;
+    $('ic-cd').textContent = `${a.w}×${a.d}×${a.h}mm` + (a.note ? '　' + a.note : '');
+    card.classList.add('show');
+  } else card.classList.remove('show');
+}
+function on3dTap(e) {
+  const r = $('cv').getBoundingClientRect();
+  const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  raycaster.setFromCamera(ndc, camera3);
+  const hits = raycaster.intersectObjects(areaMeshes, false);
+  selectedAreaId = hits.length ? hits[0].object.userData.areaId : null;
+  applyAreaSelection();
+}
+function editSelectedArea() { if (selectedAreaId) openAreaEdit(selectedAreaId); }
+function focusArea(id) { switchTab('3d'); selectedAreaId = id; applyAreaSelection(); }
+
+/* ═══════════════ 作図（2D SVG） ═══════════════ */
+const NS = 'http://www.w3.org/2000/svg';
+let edMode = 'outline';
+let draftOutline = [];      // 作図中の外形（未確定 or 編集中）
+let draftRoute = [];        // 作図中の動線
+let dragTarget = null;      // {kind:'vertex'|'area', index/id}
+let svgEl = null;
+
+function setEdMode(m) {
+  edMode = m;
+  ['outline','area','route'].forEach(k => $('mb-' + k).classList.toggle('on', k === m));
+  if (m === 'outline') {
+    const f = floor();
+    draftOutline = f ? outlineOf(f).map(p => ({ ...p })) : [];
+  }
+  if (m === 'route') draftRoute = [];
+  renderEditor();
+}
+function renderEditor() {
+  const f = floor();
+  svgEl = $('ed-svg');
+  if (!f) { svgEl.innerHTML = ''; return; }
+  if (edMode === 'outline' && !draftOutline.length) draftOutline = outlineOf(f).map(p => ({ ...p }));
+
+  // viewBox 自動フィット
+  const allPts = []
+    .concat(draftOutline)
+    .concat(outlineOf(f))
+    .concat(floorAreas().flatMap(a => [{ x: a.x, z: a.z }, { x: a.x + a.w, z: a.z + a.d }]))
+    .concat(floorPaths().flatMap(p => pointsOf(p)))
+    .concat(draftRoute);
+  let minX = 0, minZ = 0, maxX = 6000, maxZ = 6000;
+  if (allPts.length) {
+    minX = Math.min(...allPts.map(p => p.x)); maxX = Math.max(...allPts.map(p => p.x));
+    minZ = Math.min(...allPts.map(p => p.z)); maxZ = Math.max(...allPts.map(p => p.z));
+  }
+  const pad = Math.max(500, (maxX - minX) * 0.12, (maxZ - minZ) * 0.12);
+  minX -= pad; minZ -= pad; maxX += pad; maxZ += pad;
+  let vw = maxX - minX, vh = maxZ - minZ;
+  const box = $('ed-wrap');
+  const ar = (box.offsetWidth || 1) / (box.offsetHeight || 1);
+  if (vw / vh < ar) { const nw = vh * ar; minX -= (nw - vw) / 2; vw = nw; }
+  else { const nh = vw / ar; minZ -= (nh - vh) / 2; vh = nh; }
+  svgEl.setAttribute('viewBox', `${minX} ${minZ} ${vw} ${vh}`);
+  svgEl._vb = { minX, minZ, vw, vh };
+
+  let html = '';
+  const gridStep = pickGridStep(vw);
+  for (let gx = Math.ceil(minX / gridStep) * gridStep; gx < maxX; gx += gridStep) html += `<line x1="${gx}" y1="${minZ}" x2="${gx}" y2="${maxZ}" stroke="#f0f0ee" stroke-width="${vw/500}"/>`;
+  for (let gz = Math.ceil(minZ / gridStep) * gridStep; gz < maxZ; gz += gridStep) html += `<line x1="${minX}" y1="${gz}" x2="${maxX}" y2="${gz}" stroke="#f0f0ee" stroke-width="${vw/500}"/>`;
+
+  // 確定済み外形（薄く表示、編集中でなければ実線）
+  const savedOutline = outlineOf(f);
+  const savedClosed = f.outlineClosed === true || f.outlineClosed === 'TRUE';
+  if (savedOutline.length >= 2 && edMode !== 'outline') {
+    html += polyHtml(savedOutline, savedClosed, '#d8d8d3', vw / 350, 'none');
+  }
+
+  if (edMode === 'outline') {
+    const closed = f.outlineClosed === true || f.outlineClosed === 'TRUE';
+    html += polyHtml(draftOutline, closed, '#111', vw / 220, closed ? 'rgba(17,17,17,0.05)' : 'none', !closed);
+    draftOutline.forEach((p, i) => {
+      html += `<circle cx="${p.x}" cy="${p.z}" r="${vw/60}" fill="#fff" stroke="#111" stroke-width="${vw/300}" data-vtx="${i}"/>`;
+    });
+  }
+
+  // エリア（常に薄く表示）
+  floorAreas().forEach(a => {
+    html += `<g data-area="${esc(a.id)}"><rect x="${a.x}" y="${a.z}" width="${a.w}" height="${a.d}" fill="${a.color}" fill-opacity="${edMode==='area'?0.5:0.28}" stroke="${a.color}" stroke-width="${vw/500}"/>`;
+    html += `<text x="${a.x + a.w/2}" y="${a.z + a.d/2}" font-size="${Math.max(vw/45,90)}" text-anchor="middle" dominant-baseline="middle" fill="#111" opacity="0.8">${esc(a.name)}</text></g>`;
+  });
+
+  // 保存済み動線
+  floorPaths().forEach(p => {
+    const pts = pointsOf(p);
+    if (pts.length >= 2) html += polylineHtml(pts, p.color, vw / 260, edMode === 'route' ? 0.35 : 0.85);
+  });
+  // 作図中の動線
+  if (edMode === 'route' && draftRoute.length) {
+    html += polylineHtml(draftRoute, '#111', vw / 220, 1, true);
+    draftRoute.forEach(p => html += `<circle cx="${p.x}" cy="${p.z}" r="${vw/70}" fill="#111"/>`);
+  }
+
+  svgEl.innerHTML = html;
+  renderEdToolbar();
+}
+function pickGridStep(range) {
+  const target = range / 8;
+  const steps = [100,200,250,500,1000,2000,2500,5000,10000,20000,50000];
+  return steps.reduce((best, s) => Math.abs(s - target) < Math.abs(best - target) ? s : best, steps[0]);
+}
+function polyHtml(pts, closed, color, sw, fill, dashed) {
+  if (pts.length < 2) return pts.length === 1 ? `<circle cx="${pts[0].x}" cy="${pts[0].z}" r="${sw*3}" fill="${color}"/>` : '';
+  const d = 'M' + pts.map(p => `${p.x},${p.z}`).join(' L') + (closed ? ' Z' : '');
+  return `<path d="${d}" fill="${fill}" stroke="${color}" stroke-width="${sw}" stroke-dasharray="${dashed ? sw*4+','+sw*3 : 'none'}" stroke-linejoin="round"/>`;
+}
+function polylineHtml(pts, color, sw, opacity, dashed) {
+  const d = 'M' + pts.map(p => `${p.x},${p.z}`).join(' L');
+  let html = `<path d="${d}" fill="none" stroke="${color}" stroke-width="${sw}" stroke-opacity="${opacity}" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="${dashed ? sw*3+','+sw*2 : 'none'}"/>`;
+  if (pts.length >= 2) {
+    const a = pts[pts.length - 2], b = pts[pts.length - 1];
+    const ang = Math.atan2(b.z - a.z, b.x - a.x);
+    const s = sw * 9;
+    const p1 = { x: b.x - s * Math.cos(ang - 0.5), z: b.z - s * Math.sin(ang - 0.5) };
+    const p2 = { x: b.x - s * Math.cos(ang + 0.5), z: b.z - s * Math.sin(ang + 0.5) };
+    html += `<path d="M${p1.x},${p1.z} L${b.x},${b.z} L${p2.x},${p2.z}" fill="none" stroke="${color}" stroke-opacity="${opacity}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"/>`;
+  }
+  return html;
+}
+function renderEdToolbar() {
+  const closed = floor() && (floor().outlineClosed === true || floor().outlineClosed === 'TRUE');
+  let html = '';
+  if (edMode === 'outline') {
+    $('ed-hint').textContent = closed ? '頂点をドラッグして微調整できます' : 'タップして頂点を追加（3点以上で確定できます）';
+    html += `<button onclick="undoOutlinePoint()">一つ戻す</button>`;
+    html += `<button class="danger" onclick="clearOutline()">クリア</button>`;
+    if (!closed) html += `<button class="primary" ${draftOutline.length<3?'disabled':''} onclick="closeOutline()">外形を確定</button>`;
+    else html += `<button class="primary" onclick="reopenOutline()">編集し直す</button>`;
+  } else if (edMode === 'area') {
+    $('ed-hint').textContent = '空いている場所をタップしてエリアを追加／既存エリアをタップで編集';
+    html = '';
+  } else if (edMode === 'route') {
+    $('ed-hint').textContent = '通路に沿ってタップし、動線を描いてください';
+    html += `<button onclick="undoRoutePoint()">一つ戻す</button>`;
+    html += `<button class="danger" onclick="clearRoute()">クリア</button>`;
+    html += `<button class="primary" ${draftRoute.length<2?'disabled':''} onclick="finishRoute()">動線を確定</button>`;
+  }
+  $('ed-toolbar').innerHTML = html;
+}
+
+/* ポインタ座標→mm変換 */
+function svgPoint(e) {
+  const pt = svgEl.createSVGPoint();
+  pt.x = e.clientX; pt.y = e.clientY;
+  const m = svgEl.getScreenCTM().inverse();
+  const p = pt.matrixTransform(m);
+  return { x: Math.round(p.x), z: Math.round(p.y) };
+}
+function pxToMm(px) { const vb = svgEl._vb; return vb ? px * (vb.vw / $('ed-wrap').offsetWidth) : px; }
+
+function edPointerDown(e) {
+  if (!svgEl || !floor()) return;
+  const p = svgPoint(e);
+  const hitThresh = pxToMm(20);
+
+  if (edMode === 'outline') {
+    const closed = floor().outlineClosed === true || floor().outlineClosed === 'TRUE';
+    const vi = draftOutline.findIndex(v => Math.hypot(v.x - p.x, v.z - p.z) < hitThresh);
+    if (vi >= 0) { dragTarget = { kind: 'vertex', index: vi }; e.preventDefault(); return; }
+    if (!closed) { draftOutline.push(p); renderEditor(); }
+  } else if (edMode === 'area') {
+    const hitArea = floorAreas().find(a => p.x >= a.x && p.x <= a.x + a.w && p.z >= a.z && p.z <= a.z + a.d);
+    if (hitArea) { dragTarget = { kind: 'area', id: hitArea.id, startX: p.x, startZ: p.z, origX: hitArea.x, origZ: hitArea.z, moved: false }; e.preventDefault(); return; }
+    openAreaCreateAt(p);
+  } else if (edMode === 'route') {
+    draftRoute.push(p); renderEditor();
+  }
+}
+function edPointerMove(e) {
+  if (!dragTarget) return;
+  const p = svgPoint(e);
+  if (dragTarget.kind === 'vertex') {
+    draftOutline[dragTarget.index] = p;
+    renderEditor();
+  } else if (dragTarget.kind === 'area') {
+    const dx = p.x - dragTarget.startX, dz = p.z - dragTarget.startZ;
+    if (Math.hypot(dx, dz) > 5) dragTarget.moved = true;
+    const a = state.areas.find(x => x.id === dragTarget.id);
+    a.x = dragTarget.origX + dx; a.z = dragTarget.origZ + dz;
+    renderEditor();
+  }
+}
+function edPointerUp() {
+  if (!dragTarget) return;
+  if (dragTarget.kind === 'vertex') { saveOutlineDraft(false); }
+  else if (dragTarget.kind === 'area') {
+    if (dragTarget.moved) {
+      const a = state.areas.find(x => x.id === dragTarget.id);
+      scheduleAreaSave(a);
+    } else openAreaEdit(dragTarget.id);
+  }
+  dragTarget = null;
+}
+
+function undoOutlinePoint() { draftOutline.pop(); renderEditor(); }
+function clearOutline() { draftOutline = []; saveOutlineDraft(false); renderEditor(); }
+function closeOutline() {
+  if (draftOutline.length < 3) return;
+  saveOutlineDraft(true);
+  renderEditor();
+}
+function reopenOutline() {
+  const f = floor(); f.outlineClosed = false;
+  api('saveFloor', { floor: { floorId: f.floorId, outlineClosed: false } });
+  cacheSave(); renderEditor(); build3d();
+}
+let outlineSaveTimer = null;
+function saveOutlineDraft(closed) {
+  const f = floor();
+  f.outline = JSON.stringify(draftOutline);
+  if (closed !== null && closed !== undefined) f.outlineClosed = closed;
+  cacheSave();
+  $('save-pill').style.display = 'block';
+  clearTimeout(outlineSaveTimer);
+  outlineSaveTimer = setTimeout(async () => {
+    await api('saveFloor', { floor: { floorId: f.floorId, outline: f.outline, outlineClosed: f.outlineClosed } });
+    $('save-pill').style.display = 'none';
+    toast('外形を保存しました');
+    build3d();
+  }, 700);
+}
+
+function undoRoutePoint() { draftRoute.pop(); renderEditor(); }
+function clearRoute() { draftRoute = []; renderEditor(); }
+function finishRoute() {
+  if (draftRoute.length < 2) return;
+  $('pt-name').value = '';
+  $('pt-swatches').innerHTML = ROUTE_PALETTE.map((c, i) =>
+    `<button class="sw ${i===0?'sel':''}" style="background:${c}" data-c="${c}" onclick="selSwatchGroup(this,'pt-swatches')"></button>`).join('');
+  openSheet('sheet-path');
+}
+async function savePathEdit() {
+  const name = $('pt-name').value.trim() || '動線';
+  const color = document.querySelector('#pt-swatches .sw.sel')?.dataset.c || ROUTE_PALETTE[0];
+  const path = { id: 'RT' + Date.now().toString(36).toUpperCase(), floorId: curFloor, name, color, points: JSON.stringify(draftRoute) };
+  closeAllSheets();
+  await api('savePath', { path });
+  state.paths.push(path); cacheSave();
+  draftRoute = [];
+  renderAll();
+  toast('動線を保存しました');
+}
+
+let areaSaveTimer = {};
+function scheduleAreaSave(a) {
+  cacheSave();
+  clearTimeout(areaSaveTimer[a.id]);
+  areaSaveTimer[a.id] = setTimeout(async () => {
+    await api('saveArea', { area: a });
+    toast('位置を保存しました');
+  }, 700);
+}
+
+/* ── エリア作成/編集シート ── */
+let areaDraft = null;
+function openAreaCreateAt(p) {
+  areaDraft = { id: 'AR' + Date.now().toString(36).toUpperCase(), floorId: curFloor, isNew: true, x: p.x, z: p.z, y: 0 };
+  $('ar-title').textContent = 'エリアを追加';
+  $('ar-name').value = '';
+  $('ar-w').value = 800; $('ar-d').value = 800; $('ar-h').value = 1500;
+  $('ar-note').value = '';
+  $('ar-delete').style.display = 'none';
+  const col = PALETTE[floorAreas().length % PALETTE.length];
+  $('ar-swatches').innerHTML = PALETTE.map(c => `<button class="sw ${c===col?'sel':''}" style="background:${c}" data-c="${c}" onclick="selSwatchGroup(this,'ar-swatches')"></button>`).join('');
+  openSheet('sheet-area');
+}
+function openAreaEdit(id) {
+  const a = state.areas.find(x => x.id === id);
+  if (!a) return;
+  areaDraft = { ...a, isNew: false };
+  $('ar-title').textContent = 'エリアを編集';
+  $('ar-name').value = a.name || '';
+  $('ar-w').value = a.w; $('ar-d').value = a.d; $('ar-h').value = a.h;
+  $('ar-note').value = a.note || '';
+  $('ar-delete').style.display = 'block';
+  $('ar-swatches').innerHTML = PALETTE.map(c => `<button class="sw ${c===a.color?'sel':''}" style="background:${c}" data-c="${c}" onclick="selSwatchGroup(this,'ar-swatches')"></button>`).join('');
+  openSheet('sheet-area');
+}
+function selSwatchGroup(el, groupId) {
+  document.querySelectorAll('#' + groupId + ' .sw').forEach(s => s.classList.remove('sel'));
+  el.classList.add('sel');
+}
+async function saveAreaEdit() {
+  const name = $('ar-name').value.trim();
+  if (!name) { toast('名称を入力してください'); return; }
+  const color = document.querySelector('#ar-swatches .sw.sel')?.dataset.c || PALETTE[0];
+  const w = Number($('ar-w').value) || 800, d = Number($('ar-d').value) || 800, h = Number($('ar-h').value) || 1500;
+  const a = Object.assign({}, areaDraft, { name, color, w, d, h, note: $('ar-note').value.trim() });
+  if (a.isNew) { a.x = a.x - w / 2; a.z = a.z - d / 2; }
+  delete a.isNew;
+  closeAllSheets();
+  await api('saveArea', { area: a });
+  const i = state.areas.findIndex(x => x.id === a.id);
+  if (i >= 0) state.areas[i] = a; else state.areas.push(a);
+  cacheSave();
+  renderAll();
+  toast('保存しました');
+}
+async function deleteAreaAction() {
+  if (!confirm('このエリアを削除しますか？')) return;
+  closeAllSheets();
+  await api('deleteArea', { id: areaDraft.id });
+  state.areas = state.areas.filter(x => x.id !== areaDraft.id);
+  cacheSave();
+  renderAll();
+  toast('削除しました');
+}
+
+/* ═══════════════ 一覧 ═══════════════ */
+function renderAreasList() {
+  const list = floorAreas();
+  $('areas-label').textContent = `エリア（${list.length}件）`;
+  $('areas-list').innerHTML = list.map(a => `
+    <div class="row">
+      <div class="swatch" style="background:${a.color}"></div>
+      <div class="meta" onclick="focusArea('${escq(a.id)}')"><div class="nm">${esc(a.name)}</div><div class="cd">${a.w}×${a.d}×${a.h}mm${a.note?'　'+esc(a.note):''}</div></div>
+      <button class="act" onclick="openAreaEdit('${escq(a.id)}')">編集</button>
+    </div>`).join('') || '<div style="padding:26px; text-align:center; color:var(--t2); font-size:13px;">エリアがありません。「作図」タブから追加してください。</div>';
+}
+function renderPathsList() {
+  const list = floorPaths();
+  $('paths-label').textContent = `動線（${list.length}件）`;
+  $('paths-list').innerHTML = list.map(p => {
+    const pts = pointsOf(p);
+    return `<div class="row">
+      <div class="swatch line" style="background:${p.color}"></div>
+      <div class="meta"><div class="nm">${esc(p.name)}</div><div class="cd">${pts.length}点</div></div>
+      <button class="act danger" onclick="deletePathAction('${escq(p.id)}')">削除</button>
+    </div>`;
+  }).join('') || '<div style="padding:26px; text-align:center; color:var(--t2); font-size:13px;">動線がありません。「作図」タブから追加してください。</div>';
+}
+async function deletePathAction(id) {
+  if (!confirm('この動線を削除しますか？')) return;
+  await api('deletePath', { id });
+  state.paths = state.paths.filter(p => p.id !== id);
+  cacheSave();
+  renderAll();
+  toast('削除しました');
+}
+
+/* ═══════════════ 階の追加・編集 ═══════════════ */
+let floorDraft = null;
+function openFloorEdit(id) {
+  const f = id ? state.floors.find(x => x.floorId === id) : null;
+  floorDraft = f ? { ...f } : { isNew: true };
+  $('fl-title').textContent = f ? '階を編集' : '階を追加';
+  $('fl-name').value = f ? f.name : '';
+  $('fl-h').value = f ? f.roomH : 3000;
+  $('fl-delete').style.display = f ? 'block' : 'none';
+  openSheet('sheet-floor');
+}
+async function saveFloorEdit() {
+  const name = $('fl-name').value.trim();
+  if (!name) { toast('階の名称を入力してください'); return; }
+  const roomH = Number($('fl-h').value) || 3000;
+  closeAllSheets();
+  if (floorDraft.isNew) {
+    const res = await api('addFloor', { name });
+    if (res.floorId) {
+      await api('saveFloor', { floor: { floorId: res.floorId, roomH } });
+      state.floors.push({ floorId: res.floorId, name, outline: '[]', outlineClosed: false, roomH, sortOrder: state.floors.length + 1 });
+      curFloor = res.floorId;
+    }
+  } else {
+    await api('saveFloor', { floor: { floorId: floorDraft.floorId, name, roomH } });
+    const f = state.floors.find(x => x.floorId === floorDraft.floorId);
+    Object.assign(f, { name, roomH });
+  }
+  cacheSave();
+  renderFloorRow();
+  renderAll();
+  toast('保存しました');
+}
+async function deleteFloorAction() {
+  if (state.floors.length <= 1) { toast('最後の1階は削除できません'); return; }
+  if (!confirm(`「${floorDraft.name}」を削除しますか？エリア・動線も全て削除されます`)) return;
+  closeAllSheets();
+  await api('deleteFloor', { floorId: floorDraft.floorId });
+  state.floors = state.floors.filter(f => f.floorId !== floorDraft.floorId);
+  state.areas = state.areas.filter(a => a.floorId !== floorDraft.floorId);
+  state.paths = state.paths.filter(p => p.floorId !== floorDraft.floorId);
+  if (curFloor === floorDraft.floorId) curFloor = state.floors[0]?.floorId || '';
+  cacheSave();
+  renderFloorRow();
+  renderAll();
+  toast('削除しました');
+}
+
+/* ═══════════════ 設定 ═══════════════ */
+function openSettings() { $('st-url').value = gasUrl; openSheet('sheet-settings'); }
+async function saveSettings() {
+  gasUrl = $('st-url').value.trim();
+  localStorage.setItem(LS.url, gasUrl);
+  closeAllSheets();
+  if (gasUrl) await reloadData();
+  else { setConn(false, '未接続'); renderAll(); }
+}
+
+/* ═══════════════ 起動 ═══════════════ */
+cacheLoad();
+init3d();
+setTimeout(() => {
+  const ed = $('ed-wrap');
+  ed.addEventListener('pointerdown', edPointerDown);
+  ed.addEventListener('pointermove', edPointerMove);
+  ed.addEventListener('pointerup', edPointerUp);
+  window.addEventListener('resize', () => { if ($('panel-edit').classList.contains('active')) renderEditor(); });
+}, 0);
+if (state.floors.length) afterLoad(); else { renderFloorRow(); }
+if (gasUrl) reloadData(); else setConn(false, '未接続（端末内）');
+</script>
+</body>
+</html>
