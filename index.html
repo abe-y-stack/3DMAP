@@ -117,7 +117,7 @@ input, select, textarea { font-family: inherit; font-size: 16px; }
 .sheet h2 { font-size: 17px; font-weight: 700; margin-bottom: 16px; }
 .f-group { margin-bottom: 14px; }
 .f-label { font-size: 11px; font-weight: 700; color: var(--t2); letter-spacing: 0.06em; margin-bottom: 6px; }
-.f-input { width: 100%; border: 1px solid var(--border); border-radius: 11px; padding: 11px 13px; font-size: 15px; background: var(--bg); outline: none; }
+.f-input { width: 100%; border: 1px solid var(--border); border-radius: 11px; padding: 11px 13px; font-size: 16px; background: var(--bg); outline: none; }
 .f-input:focus { border-color: var(--t1); }
 .f-hint { font-size: 11px; color: var(--t2); margin-top: 5px; line-height: 1.6; }
 .f-row { display: flex; gap: 10px; }
@@ -290,9 +290,26 @@ function pointsOf(p) { try { return JSON.parse(p.points || '[]'); } catch (e) { 
 /* ═══════════════ API ═══════════════ */
 async function api(action, payload = {}) {
   if (!gasUrl) return localApi(action, payload);
-  if (action === 'getAll') { const r = await fetch(gasUrl + '?action=getAll'); return r.json(); }
-  const r = await fetch(gasUrl, { method: 'POST', body: JSON.stringify(Object.assign({ action }, payload)) });
-  return r.json();
+  const r = action === 'getAll'
+    ? await fetch(gasUrl + '?action=getAll')
+    : await fetch(gasUrl, { method: 'POST', body: JSON.stringify(Object.assign({ action }, payload)) });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const j = await r.json();
+  if (j && j.ok === false) throw new Error(j.error || '保存エラー');
+  return j;
+}
+/* 保存系：失敗したら知らせて false を返す */
+async function apiSave(action, payload) {
+  try {
+    const r = await api(action, payload);
+    if (gasUrl) setConn(true, '接続済み');
+    return r || { ok: true };
+  } catch (e) {
+    console.error(e);
+    setConn(false, '保存エラー');
+    toast('保存できませんでした。通信を確認して、もう一度お試しください', 3500);
+    return null;
+  }
 }
 function localApi(action, p) {
   const now = new Date().toISOString();
@@ -425,7 +442,8 @@ function init3d() {
   const dl = new THREE.DirectionalLight(0xffffff, 0.4);
   dl.position.set(4, 8, 5); scene.add(dl);
   raycaster = new THREE.Raycaster();
-  cv.addEventListener('pointerdown', on3dTap);
+  cv.addEventListener('pointerdown', e => { cv._down = { x: e.clientX, y: e.clientY }; });
+  cv.addEventListener('pointerup', e => { const d = cv._down; cv._down = null; if (d && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 8) on3dTap(e); });
   window.addEventListener('resize', resize3d);
   resize3d();
   animate();
@@ -692,6 +710,8 @@ function pxToMm(px) { const vb = svgEl._vb; return vb ? px * (vb.vw / $('ed-wrap
 
 function edPointerDown(e) {
   if (!svgEl || !floor()) return;
+  if (e.target.closest && e.target.closest('#ed-mode-row, #ed-toolbar, #ed-hint, button')) return;
+  if (e.isPrimary === false || (e.button !== undefined && e.button > 0)) return;
   const p = svgPoint(e);
   const hitThresh = pxToMm(20);
 
@@ -743,7 +763,7 @@ function closeOutline() {
 }
 function reopenOutline() {
   const f = floor(); f.outlineClosed = false;
-  api('saveFloor', { floor: { floorId: f.floorId, outlineClosed: false } });
+  apiSave('saveFloor', { floor: { floorId: f.floorId, outlineClosed: false } });
   cacheSave(); renderEditor(); build3d();
 }
 let outlineSaveTimer = null;
@@ -755,9 +775,9 @@ function saveOutlineDraft(closed) {
   $('save-pill').style.display = 'block';
   clearTimeout(outlineSaveTimer);
   outlineSaveTimer = setTimeout(async () => {
-    await api('saveFloor', { floor: { floorId: f.floorId, outline: f.outline, outlineClosed: f.outlineClosed } });
+    const ok = await apiSave('saveFloor', { floor: { floorId: f.floorId, outline: f.outline, outlineClosed: f.outlineClosed } });
     $('save-pill').style.display = 'none';
-    toast('外形を保存しました');
+    if (ok) toast('外形を保存しました');
     build3d();
   }, 700);
 }
@@ -776,8 +796,9 @@ async function savePathEdit() {
   const color = document.querySelector('#pt-swatches .sw.sel')?.dataset.c || ROUTE_PALETTE[0];
   const path = { id: 'RT' + Date.now().toString(36).toUpperCase(), floorId: curFloor, name, color, points: JSON.stringify(draftRoute) };
   closeAllSheets();
-  await api('savePath', { path });
-  state.paths.push(path); cacheSave();
+  if (!await apiSave('savePath', { path })) return;
+  if (!state.paths.find(x => x.id === path.id)) state.paths.push(path);
+  cacheSave();
   draftRoute = [];
   renderAll();
   toast('動線を保存しました');
@@ -788,8 +809,7 @@ function scheduleAreaSave(a) {
   cacheSave();
   clearTimeout(areaSaveTimer[a.id]);
   areaSaveTimer[a.id] = setTimeout(async () => {
-    await api('saveArea', { area: a });
-    toast('位置を保存しました');
+    if (await apiSave('saveArea', { area: a })) toast('位置を保存しました');
   }, 700);
 }
 
@@ -831,7 +851,7 @@ async function saveAreaEdit() {
   if (a.isNew) { a.x = a.x - w / 2; a.z = a.z - d / 2; }
   delete a.isNew;
   closeAllSheets();
-  await api('saveArea', { area: a });
+  if (!await apiSave('saveArea', { area: a })) return;
   const i = state.areas.findIndex(x => x.id === a.id);
   if (i >= 0) state.areas[i] = a; else state.areas.push(a);
   cacheSave();
@@ -841,7 +861,7 @@ async function saveAreaEdit() {
 async function deleteAreaAction() {
   if (!confirm('このエリアを削除しますか？')) return;
   closeAllSheets();
-  await api('deleteArea', { id: areaDraft.id });
+  if (!await apiSave('deleteArea', { id: areaDraft.id })) return;
   state.areas = state.areas.filter(x => x.id !== areaDraft.id);
   cacheSave();
   renderAll();
@@ -873,7 +893,7 @@ function renderPathsList() {
 }
 async function deletePathAction(id) {
   if (!confirm('この動線を削除しますか？')) return;
-  await api('deletePath', { id });
+  if (!await apiSave('deletePath', { id })) return;
   state.paths = state.paths.filter(p => p.id !== id);
   cacheSave();
   renderAll();
@@ -897,14 +917,16 @@ async function saveFloorEdit() {
   const roomH = Number($('fl-h').value) || 3000;
   closeAllSheets();
   if (floorDraft.isNew) {
-    const res = await api('addFloor', { name });
-    if (res.floorId) {
-      await api('saveFloor', { floor: { floorId: res.floorId, roomH } });
-      state.floors.push({ floorId: res.floorId, name, outline: '[]', outlineClosed: false, roomH, sortOrder: state.floors.length + 1 });
-      curFloor = res.floorId;
-    }
+    const res = await apiSave('addFloor', { name });
+    if (!res || !res.floorId) return;
+    if (!await apiSave('saveFloor', { floor: { floorId: res.floorId, roomH } })) return;
+    const ex = state.floors.find(x => x.floorId === res.floorId);
+    if (ex) Object.assign(ex, { name, roomH });
+    else state.floors.push({ floorId: res.floorId, name, outline: '[]', outlineClosed: false, roomH, sortOrder: state.floors.length + 1 });
+    curFloor = res.floorId;
+    localStorage.setItem(LS.floor, curFloor);
   } else {
-    await api('saveFloor', { floor: { floorId: floorDraft.floorId, name, roomH } });
+    if (!await apiSave('saveFloor', { floor: { floorId: floorDraft.floorId, name, roomH } })) return;
     const f = state.floors.find(x => x.floorId === floorDraft.floorId);
     Object.assign(f, { name, roomH });
   }
@@ -917,7 +939,7 @@ async function deleteFloorAction() {
   if (state.floors.length <= 1) { toast('最後の1階は削除できません'); return; }
   if (!confirm(`「${floorDraft.name}」を削除しますか？エリア・動線も全て削除されます`)) return;
   closeAllSheets();
-  await api('deleteFloor', { floorId: floorDraft.floorId });
+  if (!await apiSave('deleteFloor', { floorId: floorDraft.floorId })) return;
   state.floors = state.floors.filter(f => f.floorId !== floorDraft.floorId);
   state.areas = state.areas.filter(a => a.floorId !== floorDraft.floorId);
   state.paths = state.paths.filter(p => p.floorId !== floorDraft.floorId);
@@ -946,6 +968,7 @@ setTimeout(() => {
   ed.addEventListener('pointerdown', edPointerDown);
   ed.addEventListener('pointermove', edPointerMove);
   ed.addEventListener('pointerup', edPointerUp);
+  ed.addEventListener('pointercancel', edPointerUp);
   window.addEventListener('resize', () => { if ($('panel-edit').classList.contains('active')) renderEditor(); });
 }, 0);
 if (state.floors.length) afterLoad(); else { renderFloorRow(); }
